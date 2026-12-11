@@ -58,8 +58,63 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    uint64_t tag, index;
+    int i, lru_line = -1, empty_line = -1;
+    int hit = 0;
+    uint64_t oldest = UINT64_MAX;
+
+    /* Extract set index and tag without shifting by 64 when s + b == 64.
+       When s == 0 there is a single set, so index is 0 and we must not
+       shift by b (b may equal 64). When s + b == 64 the tag field is empty,
+       so every address maps to tag 0. */
+    if (s == 0)
+        index = 0;
+    else
+        index = (addr >> b) & (((uint64_t)1 << s) - 1);
+    if (s + b >= 64)
+        tag = 0;
+    else
+        tag = addr >> (s + b);
+
+    /* Search the set for a hit, an empty line, or the LRU victim. */
+    for (i = 0; i < E; i++) {
+        line_t *ln = &cache[(size_t)index * E + i];
+        if (ln->valid && ln->tag == tag) {
+            hit = 1;
+            ln->last_used = tick;
+            break;
+        }
+        if (!ln->valid && empty_line == -1)
+            empty_line = i;
+        if (ln->last_used < oldest) {
+            oldest = ln->last_used;
+            lru_line = i;
+        }
+    }
+
+    if (hit) {
+        hits++;
+        if (verbose)
+            printf(" hit");
+    } else {
+        misses++;
+        if (verbose)
+            printf(" miss");
+        if (empty_line != -1) {
+            line_t *ln = &cache[(size_t)index * E + empty_line];
+            ln->valid = 1;
+            ln->tag = tag;
+            ln->last_used = tick;
+        } else {
+            evictions++;
+            if (verbose)
+                printf(" eviction");
+            line_t *ln = &cache[(size_t)index * E + lru_line];
+            ln->tag = tag;
+            ln->last_used = tick;
+        }
+    }
+    tick++;
 }
 
 /* replay - run every data access in the trace through the cache */
